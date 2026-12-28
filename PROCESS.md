@@ -39,6 +39,13 @@
 - Real SCM integration tests are run manually on a local Windows machine
 - CI must pass before merge
 
+## Release
+
+- Release version lives in `VERSION`; tag is `v<VERSION>` (e.g. `v0.2.1`).
+- Release assets are built and published to the local Gitea Release by `.gitea/workflows/release-vsystemd.yml` (tag push or `workflow_dispatch` with the tag input). The workflow is mirrored from GitHub to Gitea.
+- Assets: `vsystemd-windows-amd64.exe`, `systemctl-windows-amd64.exe`, `setup-paths.cmd`, `setup-paths.ps1`, `SHA256SUMS`.
+- The tag commit must contain matching `VERSION`; the workflow builds Windows binaries on Linux by cross-compilation and uploads them to Gitea.
+
 ---
 
 ## Conflict Resolution

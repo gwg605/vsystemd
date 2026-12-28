@@ -33,3 +33,6 @@ TODO.md
 Thumbs.db
 Desktop.ini
 .DS_Store
+# Python bytecode
+__pycache__/
+*.pyc
