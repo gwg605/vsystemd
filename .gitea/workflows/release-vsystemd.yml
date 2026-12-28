@@ -1,0 +1,125 @@
+name: release-vsystemd
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (vX.Y.Z); empty = current ref if it is a tag'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Resolve release tag
+        id: tag
+        shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          tag="${INPUT_TAG:-}"
+          if [ -z "$tag" ] && [ "$REF_TYPE" = "tag" ]; then
+            tag="$REF_NAME"
+          fi
+          if [ -z "$tag" ]; then
+            echo "ERROR: no tag: push a v* tag or pass the workflow_dispatch tag input" >&2
+            exit 1
+          fi
+          case "$tag" in
+            v*) ;;
+            *) echo "ERROR: tag must start with v: $tag" >&2; exit 1 ;;
+          esac
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "release tag: $tag"
+
+      - name: Checkout release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.tag.outputs.tag }}
+          path: src
+
+      - name: Checkout workflow tooling
+        uses: actions/checkout@v4
+        with:
+          ref: master
+          path: .workflow
+
+      - name: Check version
+        working-directory: src
+        shell: bash
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          set -euo pipefail
+          version=$(tr -d '\r\n' < VERSION)
+          if [ -z "$version" ]; then
+            echo "ERROR: cannot read VERSION" >&2
+            exit 1
+          fi
+          expected="v${version}"
+          if [ "$TAG" != "$expected" ]; then
+            echo "ERROR: tag $TAG does not match VERSION ($expected)" >&2
+            exit 1
+          fi
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+
+      - name: Build vsystemd
+        working-directory: src
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 \
+            go build -trimpath -ldflags "-s -w" \
+            -o dist/vsystemd-windows-amd64.exe ./cmd/vsystemd
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 \
+            go build -trimpath -ldflags "-s -w" \
+            -o dist/systemctl-windows-amd64.exe ./cmd/systemctl
+          cp scripts/setup-paths.cmd scripts/setup-paths.ps1 dist/
+          ls -l dist
+
+      - name: Generate SHA256SUMS
+        working-directory: src/dist
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha256sum \
+            vsystemd-windows-amd64.exe \
+            systemctl-windows-amd64.exe \
+            setup-paths.cmd \
+            setup-paths.ps1 \
+            > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Create release and upload assets
+        shell: bash
+        env:
+          GITEA_URL: ${{ github.server_url }}
+          GITEA_REPOSITORY: ${{ github.repository }}
+          GITEA_TOKEN: ${{ secrets.GITEA_TOKEN }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          set -euo pipefail
+          python3 .workflow/.gitea/scripts/gitea-release.py \
+            --tag "$TAG" \
+            --name "vsystemd $TAG" \
+            --body "vsystemd release for rescue-disk" \
+            --asset src/dist/vsystemd-windows-amd64.exe \
+            --asset src/dist/systemctl-windows-amd64.exe \
+            --asset src/dist/setup-paths.cmd \
+            --asset src/dist/setup-paths.ps1 \
+            --asset src/dist/SHA256SUMS
